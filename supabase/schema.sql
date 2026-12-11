@@ -62,3 +62,10 @@ alter table public.push_subs enable row level security;
 drop policy if exists "mis avisos" on public.push_subs;
 create policy "mis avisos" on public.push_subs for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- 5) Permisos. Los proyectos nuevos de Supabase ya no los dan por defecto.
+--    Las reglas de arriba (RLS) siguen decidiendo qué filas ve cada uno.
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on public.participaciones to authenticated;
+grant select, insert, update, delete on public.push_subs to authenticated;
+grant all on public.participaciones, public.sorteos, public.premios, public.push_subs to service_role;

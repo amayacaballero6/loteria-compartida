@@ -14,19 +14,28 @@ export default function Avisos({ vapid }: { vapid: string | null }) {
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const instalada = window.matchMedia("(display-mode: standalone)").matches || (navigator as any).standalone;
+    const soporta = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && !!vapid;
+    if (!soporta) {
+      setEstado(ios && !instalada ? "ios-instalar" : "no-soportado");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setEstado("bloqueado");
+      return;
+    }
+    // Si el móvil tarda en responder, mostramos el botón igualmente.
+    const t = setTimeout(() => setEstado((e) => (e === "cargando" ? "inactivo" : e)), 4000);
     (async () => {
-      const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-      const instalada = window.matchMedia("(display-mode: standalone)").matches || (navigator as any).standalone;
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !vapid) {
-        setEstado(ios && !instalada ? "ios-instalar" : "no-soportado");
-        return;
-      }
       const reg = await navigator.serviceWorker.register("/sw.js");
-      if (Notification.permission === "denied") return setEstado("bloqueado");
       const sub = await reg.pushManager.getSubscription();
       setEstado(sub ? "activo" : "inactivo");
       if (sub) guardarPush(sub.toJSON() as any); // por si cambió
-    })().catch(() => setEstado("no-soportado"));
+    })()
+      .catch(() => setEstado("inactivo"))
+      .finally(() => clearTimeout(t));
+    return () => clearTimeout(t);
   }, [vapid]);
 
   async function activar() {
@@ -44,11 +53,11 @@ export default function Avisos({ vapid }: { vapid: string | null }) {
     }
   }
 
-  if (estado === "cargando") return null;
   return (
     <section className="tarjeta">
       <h2 style={{ marginBottom: 6 }}>Avisos</h2>
       <p className="ayuda" style={{ marginBottom: 10 }}>Después del sorteo te mandamos un email con lo que te ha tocado.</p>
+      {estado === "cargando" && <p className="ayuda">Comprobando este dispositivo…</p>}
       {estado === "activo" && <p>🔔 También recibirás una notificación en este dispositivo.</p>}
       {estado === "inactivo" && <button className="boton sec ancho" onClick={activar}>🔔 Avisarme también con una notificación</button>}
       {estado === "bloqueado" && <p className="ayuda">Las notificaciones están bloqueadas para esta web. Puedes permitirlas en los ajustes del navegador.</p>}

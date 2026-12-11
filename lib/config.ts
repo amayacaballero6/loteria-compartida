@@ -8,8 +8,11 @@ export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:30
 
 export function esAdmin(email?: string | null): boolean {
   if (!email) return false;
-  const lista = (process.env.ADMIN_EMAILS ?? "").split(",").map((s) => s.trim().toLowerCase());
-  return lista.includes(email.toLowerCase());
+  const lista = (process.env.ADMIN_EMAILS ?? "")
+    .split(/[,;\s]+/)
+    .map((s) => s.replace(/["'<>]/g, "").trim().toLowerCase())
+    .filter(Boolean);
+  return lista.includes(email.trim().toLowerCase());
 }
 
 /** El sorteo empieza a las 9:00 (hora de Madrid). A partir de ahí la web comprueba sola. */

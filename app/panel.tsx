@@ -81,6 +81,7 @@ export default function Panel({ email, admin, filas, sorteo, vapid }: {
       <Avisos vapid={vapid} />
 
       <p className="pie">
+        Has entrado como {email}.{" "}
         {sorteo.actualizado && `Última comprobación: ${new Date(sorteo.actualizado).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}. `}
         Para cobrar, la referencia es siempre la lista oficial de Loterías y el décimo original.
       </p>
@@ -145,7 +146,7 @@ function NuevaParticipacion() {
           </div>
           <div>
             <label htmlFor="jugado">Cuánto juegas (€)</label>
-            <input id="jugado" name="jugado" inputMode="decimal" placeholder="20" value={jugado} onChange={(e) => setJugado(e.target.value)} required />
+            <input id="jugado" name="jugado" type="text" inputMode="text" autoComplete="off" placeholder="20" value={jugado} onChange={(e) => setJugado(e.target.value)} required />
           </div>
         </div>
         <p className="ayuda" style={{ marginBottom: 10 }}>
@@ -175,7 +176,7 @@ function Item({ f, comprobado }: { f: Fila; comprobado: boolean }) {
         })}>
           <div className="fila-form">
             <input name="numero" defaultValue={f.numero} inputMode="numeric" maxLength={5} className="campo-numero" aria-label="Número" />
-            <input name="jugado" defaultValue={f.jugadoTexto ?? String(f.jugado).replace(".", ",")} inputMode="decimal" aria-label="Cuánto juegas" />
+            <input name="jugado" defaultValue={f.jugadoTexto ?? String(f.jugado).replace(".", ",")} type="text" inputMode="text" autoComplete="off" aria-label="Cuánto juegas" />
           </div>
           <input name="origen" defaultValue={f.origen ?? ""} maxLength={80} placeholder="De dónde viene" aria-label="De dónde viene" />
           <div className="botones" style={{ marginTop: 10 }}>
