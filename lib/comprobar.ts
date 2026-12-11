@@ -183,6 +183,7 @@ async function resumenes() {
 
 async function avisarA(userId: string, lineas: LineaResumen[]) {
   const errores: string[] = [];
+  let pushes = 0;
   const { data: u } = await db().auth.admin.getUserById(userId);
   const email = u?.user?.email;
   if (email) {
@@ -193,10 +194,11 @@ async function avisarA(userId: string, lineas: LineaResumen[]) {
   for (const s of subs ?? []) {
     try {
       const vivo = await enviarPush(s.sub as any, titulo, cuerpo);
-      if (!vivo) await db().from("push_subs").delete().eq("endpoint", s.endpoint);
+      if (vivo) pushes++;
+      else await db().from("push_subs").delete().eq("endpoint", s.endpoint);
     } catch (e: any) { errores.push(`push: ${e.message}`); }
   }
-  return errores;
+  return { errores, pushes, email };
 }
 
 /** Envía a cada persona su resumen. Solo una vez por sorteo. */
@@ -212,7 +214,7 @@ export async function enviarAvisos(): Promise<string> {
   // De 5 en 5 a la vez, para que dé tiempo con grupos grandes.
   for (let i = 0; i < cola.length; i += 5) {
     const res = await Promise.all(cola.slice(i, i + 5).map(([userId, lineas]) => avisarA(userId, lineas)));
-    res.forEach((e) => { if (e.length) fallos.push(...e); else ok++; });
+    res.forEach(({ errores }) => { if (errores.length) fallos.push(...errores); else ok++; });
   }
   return `Avisos enviados a ${ok} de ${porPersona.size} personas.${fallos.length ? ` Fallos: ${fallos.slice(0, 3).join(" · ")}` : ""}`;
 }
@@ -221,6 +223,10 @@ export async function enviarAvisos(): Promise<string> {
 export async function avisoDePrueba(userId: string): Promise<string> {
   const lineas = (await resumenes()).get(userId);
   if (!lineas?.length) return "Añade alguna participación para probar el aviso.";
-  const e = await avisarA(userId, lineas);
-  return e.length ? `Ha fallado: ${e.join(" · ")}` : "Aviso de prueba enviado a tu email y a tus móviles.";
+  const { errores, pushes, email } = await avisarA(userId, lineas);
+  if (errores.length) return `Ha fallado: ${errores.join(" · ")}`;
+  const moviles = pushes === 0
+    ? "No hay ningún dispositivo con notificaciones activadas en tu cuenta: actívalas en la sección «Avisos» de la página principal."
+    : `Notificación enviada a ${pushes} dispositivo${pushes > 1 ? "s" : ""}.`;
+  return `Email enviado a ${email}. ${moviles}`;
 }

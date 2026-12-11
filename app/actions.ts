@@ -81,10 +81,14 @@ export async function borrarParticipacion(id: string): Promise<Respuesta> {
 
 export async function guardarPush(sub: { endpoint: string }): Promise<Respuesta> {
   try {
-    const { sb } = await usuario();
-    const { error } = await sb.from("push_subs").upsert({ endpoint: sub.endpoint, sub });
+    const { user } = await usuario();
+    if (!sub?.endpoint || typeof sub.endpoint !== "string") throw new Error("Suscripción no válida.");
+    // Un móvil recibe los avisos de la última cuenta con la que se ha entrado en él.
+    const db = supabaseServicio();
+    await db.from("push_subs").delete().eq("endpoint", sub.endpoint);
+    const { error } = await db.from("push_subs").insert({ endpoint: sub.endpoint, user_id: user.id, sub });
     if (error) throw error;
-    return { ok: true, mensaje: "Avisos activados en este móvil." };
+    return { ok: true, mensaje: "Avisos activados en este dispositivo." };
   } catch (e: any) {
     return { ok: false, mensaje: e.message };
   }
