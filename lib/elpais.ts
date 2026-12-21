@@ -33,6 +33,11 @@ async function pedir(query: string): Promise<any> {
 
 export async function estadoSorteo(): Promise<EstadoElPais> {
   const d = await pedir("s=1");
+  // Si El País no responde como se espera, que se vea como error en Administrar
+  // (en vez de quedarse en «pendiente» sin avisar).
+  if ((d.error !== undefined && Number(d.error) !== 0) || d.status === undefined) {
+    throw new Error(`El País no está dando los resultados (respuesta: ${JSON.stringify(d).slice(0, 80)}). Usa «Cargar resultados a mano».`);
+  }
   const numeros: Record<number, string> = {};
   for (let k = 1; k <= 13; k++) {
     const v = d[`numero${k}`];
