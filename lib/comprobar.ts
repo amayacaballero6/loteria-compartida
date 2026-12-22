@@ -3,13 +3,14 @@ import { after } from "next/server";
 import { supabaseServicio } from "./supabase/server";
 import { SORTEO_ID, SORTEO_FECHA, sorteoEmpezado } from "./config";
 import { estadoSorteo, premioDeNumero } from "./elpais";
+import { datosElEspanol, PEDREA_COMPLETA } from "./elespanol";
 import { premioPorDecimo, premioParticipacion, detallePremio, type Resultados, type Concepto } from "./premios";
 import { enviarEmail, enviarPush, textoAviso, type LineaResumen } from "./avisos";
 
 export type Sorteo = {
   id: string;
   estado: "pendiente" | "en_curso" | "terminado" | "oficial";
-  fuente: "elpais" | "manual" | null;
+  fuente: "elespanol" | "elpais" | "manual" | null;
   resultados: (Partial<Resultados> & { pedrea?: string[] }) | null;
   actualizado_at: string | null;
   comprobando_desde: string | null;
@@ -78,8 +79,8 @@ export async function calcularNumeros(numeros: string[], s: Sorteo) {
   if (!numeros.length || !hayResultados(s)) return;
   const filas: { sorteo: string; numero: string; premio_decimo: number }[] = [];
   const r = resultadosCompletos(s.resultados);
-  if (s.fuente === "manual") {
-    if (!r) throw new Error("Resultados manuales incompletos");
+  if (s.fuente !== "elpais") {
+    if (!r) throw new Error("Resultados incompletos");
     numeros.forEach((n) => filas.push({ sorteo: SORTEO_ID, numero: n, premio_decimo: premioPorDecimo(n, r) }));
   } else {
     // De 8 en 8 para no saturar la API.
@@ -131,34 +132,26 @@ export async function comprobar({ forzar = false } = {}): Promise<string> {
       await calcularNumeros(await numerosSinPremio(), s);
       mensaje = "Resultados cargados a mano: números nuevos calculados.";
     } else {
-      const e = await estadoSorteo();
-      // Datos anteriores al día del sorteo = resultados de otro año: se ignoran.
-      if (e.timestamp !== null && e.timestamp * 1000 < Date.parse(`${SORTEO_FECHA}T00:00:00Z`)) {
-        e.status = 0;
-        e.numeros = {};
+      // 1º El Español (trae la pedrea completa). Si falla, El País.
+      let r: { actual: Sorteo; mensaje: string };
+      try {
+        r = await consultarElEspanol(s);
+      } catch (e1: any) {
+        try {
+          r = await consultarElPais(s);
+        } catch (e2: any) {
+          throw new Error(`No se pudieron leer los resultados. El Español: ${e1?.message ?? e1}. El País: ${e2?.message ?? e2}`);
+        }
       }
-      const n = e.numeros;
-      const resultados = {
-        primero: n[1], segundo: n[2], tercero: n[3],
-        cuartos: [n[4], n[5]].filter(Boolean),
-        quintos: [6, 7, 8, 9, 10, 11, 12, 13].map((k) => n[k]).filter(Boolean),
-      };
-      const estado: Sorteo["estado"] = e.status >= 3 ? "oficial" : e.status === 2 ? "terminado" : e.status === 1 ? "en_curso" : "pendiente";
-      const cambiaAOficial = estado === "oficial" && s.estado !== "oficial";
-      actual = { ...s, estado, fuente: "elpais", resultados };
-      await db().from("sorteos").update({ estado, fuente: "elpais", resultados, ultimo_error: null }).eq("id", SORTEO_ID);
-      if (hayResultados(actual)) {
-        // Al pasar a lista oficial se recalculan todos por si algo cambió.
-        await calcularNumeros(await numerosSinPremio(cambiaAOficial), actual);
-        mensaje = estado === "oficial" ? "Resultados oficiales comprobados." : "Sorteo terminado: resultados provisionales comprobados.";
-      } else {
-        mensaje = estado === "en_curso" ? "El sorteo está en curso." : "El sorteo todavía no ha empezado.";
-      }
+      actual = r.actual;
+      mensaje = r.mensaje;
     }
     if (hayResultados(actual) && actual.fuente === "elpais" && !actual.avisos_at) {
       // En segundo plano, para que nadie espere a que salgan todos los correos.
       after(() => enviarAvisos().catch(() => null));
       mensaje += " Enviando los avisos a todos.";
+    } else if (hayResultados(actual) && !actual.avisos_at) {
+      mensaje += " Revisa los premios y pulsa «Enviar avisos a todos».";
     }
     await db().from("sorteos").update({ actualizado_at: new Date().toISOString(), comprobando_desde: null }).eq("id", SORTEO_ID);
     return mensaje;
@@ -167,6 +160,48 @@ export async function comprobar({ forzar = false } = {}): Promise<string> {
     await db().from("sorteos").update({ ultimo_error: texto, comprobando_desde: null, actualizado_at: new Date().toISOString() }).eq("id", SORTEO_ID);
     return `Error: ${texto}`;
   }
+}
+
+async function consultarElEspanol(s: Sorteo): Promise<{ actual: Sorteo; mensaje: string }> {
+  const { resultados, completo, algo } = await datosElEspanol();
+  const estado: Sorteo["estado"] = completo ? "terminado" : algo ? "en_curso" : "pendiente";
+  const primeraVez = completo && (s.estado !== "terminado" || s.fuente !== "elespanol");
+  // Mientras el sorteo sigue, guardamos solo los premios grandes (la pedrea va saliendo).
+  const guardar = completo ? resultados : { ...resultados, pedrea: undefined };
+  const actual: Sorteo = { ...s, estado, fuente: "elespanol", resultados: guardar };
+  await db().from("sorteos").update({ estado, fuente: "elespanol", resultados: guardar, ultimo_error: null }).eq("id", SORTEO_ID);
+  if (!completo) {
+    const faltan = algo ? ` (pedrea: ${resultados.pedrea.length} de ${PEDREA_COMPLETA})` : "";
+    return { actual, mensaje: algo ? `El sorteo está en curso${faltan}.` : "El sorteo todavía no ha empezado." };
+  }
+  if (primeraVez) await db().from("premios").delete().eq("sorteo", SORTEO_ID);
+  await calcularNumeros(await numerosSinPremio(primeraVez), actual);
+  return { actual, mensaje: "Sorteo terminado: premios calculados con los datos de El Español." };
+}
+
+async function consultarElPais(s: Sorteo): Promise<{ actual: Sorteo; mensaje: string }> {
+  const e = await estadoSorteo();
+  // Datos anteriores al día del sorteo = resultados de otro año: se ignoran.
+  if (e.timestamp !== null && e.timestamp * 1000 < Date.parse(`${SORTEO_FECHA}T00:00:00Z`)) {
+    e.status = 0;
+    e.numeros = {};
+  }
+  const n = e.numeros;
+  const resultados = {
+    primero: n[1], segundo: n[2], tercero: n[3],
+    cuartos: [n[4], n[5]].filter(Boolean),
+    quintos: [6, 7, 8, 9, 10, 11, 12, 13].map((k) => n[k]).filter(Boolean),
+  };
+  const estado: Sorteo["estado"] = e.status >= 3 ? "oficial" : e.status === 2 ? "terminado" : e.status === 1 ? "en_curso" : "pendiente";
+  const cambiaAOficial = estado === "oficial" && s.estado !== "oficial";
+  const actual: Sorteo = { ...s, estado, fuente: "elpais", resultados };
+  await db().from("sorteos").update({ estado, fuente: "elpais", resultados, ultimo_error: null }).eq("id", SORTEO_ID);
+  if (!hayResultados(actual)) {
+    return { actual, mensaje: estado === "en_curso" ? "El sorteo está en curso." : "El sorteo todavía no ha empezado." };
+  }
+  // Al pasar a lista oficial se recalculan todos por si algo cambió.
+  await calcularNumeros(await numerosSinPremio(cambiaAOficial), actual);
+  return { actual, mensaje: estado === "oficial" ? "Resultados oficiales comprobados." : "Sorteo terminado: resultados provisionales comprobados." };
 }
 
 /** Resumen de una persona, para el aviso. */

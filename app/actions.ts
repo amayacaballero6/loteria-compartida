@@ -5,6 +5,7 @@ import { SORTEO_ID, esAdmin } from "@/lib/config";
 import { leerImporte, normalizarNumero, extraerNumeros } from "@/lib/premios";
 import { comprobar, enviarAvisos, avisoDePrueba, leerSorteo, calcularNumeros, hayResultados } from "@/lib/comprobar";
 import { probarConexion as probarElPais } from "@/lib/elpais";
+import { datosElEspanol, PEDREA_COMPLETA } from "@/lib/elespanol";
 
 export type Respuesta = { ok: boolean; mensaje: string };
 
@@ -128,7 +129,21 @@ export async function enviarAvisoPrueba() {
 
 export async function probarConexion() {
   return accionAdmin(async () => {
-    try { return await probarElPais(); } catch (e: any) { return `Error: ${e.message}`; }
+    let es: string;
+    try {
+      const d = await datosElEspanol();
+      const r = d.resultados;
+      es = d.completo
+        ? `OK, resultados completos (Gordo ${r.primero}, pedrea ${r.pedrea.length}).`
+        : d.algo
+          ? `OK, sorteo en curso (Gordo: ${r.primero ?? "aún no"}, pedrea ${r.pedrea.length} de ${PEDREA_COMPLETA}).`
+          : "OK, responde y aún no hay premios de este año.";
+    } catch (e: any) {
+      es = `Error: ${e.message}`;
+    }
+    let ep: string;
+    try { ep = await probarElPais(); } catch (e: any) { ep = `Error: ${e.message}`; }
+    return `El Español (fuente principal): ${es}\nEl País (reserva): ${ep}`;
   });
 }
 
